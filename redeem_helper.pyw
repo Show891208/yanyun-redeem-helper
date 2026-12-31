@@ -13,6 +13,7 @@ import pyperclip
 from coupon_source import SITE_URL, fetch_codes
 from redeem_flow import UnsafeState, close_dialog, ensure_settings_page, is_admin, submit_code
 from ui_dispatch import UiDispatcher
+from version import VERSION
 
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.12
@@ -78,7 +79,7 @@ def extract_codes(text):
 class RedeemHelperApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("RedeemHelper 本機版 - 兌換碼自動兌換")
+        self.title(f"RedeemHelper 本機版 v{VERSION} - 兌換碼自動兌換")
         self.geometry("460x760")
         self.minsize(420, 660)
         self.configure(bg=BG)
@@ -129,7 +130,7 @@ class RedeemHelperApp(tk.Tk):
         ).pack(fill="x")
         tk.Label(
             title_box,
-            text="燕雲十六聲 · 本機腳本版",
+            text=f"燕雲十六聲 · 本機腳本版 · v{VERSION}",
             bg=BG,
             fg=MUTED,
             font=("Microsoft JhengHei UI", 9),
