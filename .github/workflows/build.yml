@@ -1,0 +1,49 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to create the release
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $version = uv run --locked python -c "from version import VERSION; print(VERSION)"
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match app version $version" }
+
+      - name: Run tests
+        run: uv run --locked pytest
+
+      - name: Build exe
+        run: uv run --locked --with pyinstaller==6.22.3 pyinstaller --onefile --windowed --clean --uac-admin --name "燕雲兌換助手" redeem_helper.pyw
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yanyun-redeem-helper
+          path: dist/*.exe
+          if-no-files-found: error
+
+      # GitHub drops non-ASCII characters from release file names, so ship a zip with an ASCII name.
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path dist/*.exe -DestinationPath yanyun-redeem-helper.zip
+          gh release create $env:GITHUB_REF_NAME yanyun-redeem-helper.zip --verify-tag --generate-notes
