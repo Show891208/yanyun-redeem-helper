@@ -18,4 +18,9 @@ if %errorlevel% neq 0 (
     pause
     exit /b 1
 )
-start "" ".venv\Scripts\pythonw.exe" "redeem_helper.pyw"
+set "APP_DIR=%~dp0"
+powershell -NoProfile -Command "try { Start-Process -Verb RunAs -FilePath ($env:APP_DIR + '.venv\Scripts\pythonw.exe') -ArgumentList ('\"' + $env:APP_DIR + 'redeem_helper.pyw\"') -ErrorAction Stop } catch { exit 1 }"
+if %errorlevel% neq 0 (
+    echo 未取得系統管理員權限，改以一般權限啟動。
+    start "" ".venv\Scripts\pythonw.exe" "redeem_helper.pyw"
+)

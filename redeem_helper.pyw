@@ -2,6 +2,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 import re
+import sys
 import threading
 import time
 import tkinter as tk
@@ -10,12 +11,14 @@ import pyautogui
 import pyperclip
 
 from coupon_source import SITE_URL, fetch_codes
+from redeem_flow import UnsafeState, close_dialog, ensure_settings_page, is_admin, submit_code
 from ui_dispatch import UiDispatcher
 
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.12
 
-BASE_DIR = Path(__file__).resolve().parent
+# A one-file exe runs from a temp folder that is deleted on exit, so keep data next to the exe.
+BASE_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 DATA_DIR = BASE_DIR / "redeem_data"
 SHOT_DIR = DATA_DIR / "screenshots"
 CONFIG_PATH = DATA_DIR / "config.json"
@@ -35,6 +38,15 @@ GOLD_DARK = "#1A1508"
 GREEN = "#3CC47C"
 GREEN_BG = "#14291F"
 RED = "#E06C75"
+
+STATUS_LABELS = {
+    "pending": ("待處理", GOLD),
+    "success": ("兌換成功", GREEN),
+    "failed": ("已使用/無效", RED),
+    "done": ("已送出", MUTED),  # history from before results were detected
+}
+
+DEFAULT_RESULT_TIMEOUT = 3.0
 
 CODE_PATTERN = re.compile(r"\b[A-Z0-9]{6,20}\b")
 
@@ -78,8 +90,7 @@ class RedeemHelperApp(tk.Tk):
                 "input_pos": None,
                 "submit_pos": None,
                 "third_pos": None,
-                "wait_seconds": 1.6,
-                "dismiss_esc": False,
+                "result_timeout": DEFAULT_RESULT_TIMEOUT,
                 "take_screenshot": True,
             },
         )
@@ -191,7 +202,7 @@ class RedeemHelperApp(tk.Tk):
         self.summary_label.pack(fill="x")
         tk.Label(
             action_card,
-            text="從剪貼簿自動抓出英數序號，結果截圖會存到 redeem_data/screenshots。",
+            text="開始前請停在遊戲【設定 → 其他】頁。結果截圖會存到 redeem_data/screenshots。",
             bg=CARD,
             fg=MUTED,
             font=("Microsoft JhengHei UI", 8),
@@ -510,7 +521,15 @@ class RedeemHelperApp(tk.Tk):
 
         pending = [it for it in self.items if it["status"] == "pending"]
         if not pending:
-            self.set_banner("清單都處理過了", "對照截圖資料夾確認結果，或貼上新的兌換碼。")
+            self.set_banner("清單都處理過了", "請貼上新的兌換碼。")
+            return
+
+        if not is_admin() and not messagebox.askyesno(
+            "權限提醒",
+            "目前不是以系統管理員身分執行。\n\n"
+            "如果遊戲是以管理員身分執行，送出的滑鼠鍵盤操作會被 Windows 靜默攔截。\n\n"
+            "仍要繼續嗎？",
+        ):
             return
 
         self.running = True
@@ -519,85 +538,60 @@ class RedeemHelperApp(tk.Tk):
         threading.Thread(target=self.run_worker, args=(pending,), daemon=True).start()
 
     def run_worker(self, pending):
-        p1_x, p1_y = self.config_data["input_pos"]
-        p2_x, p2_y = self.config_data["submit_pos"]
-        p3_x, p3_y = self.config_data["third_pos"]
-        wait_s = float(self.config_data.get("wait_seconds", 1.6))
-        use_esc = bool(self.config_data.get("dismiss_esc", False))
+        positions = [self.config_data[key] for key in ("input_pos", "submit_pos", "third_pos")]
+        result_timeout = float(self.config_data.get("result_timeout", DEFAULT_RESULT_TIMEOUT))
         take_shot = bool(self.config_data.get("take_screenshot", True))
-
-        done_count = 0
-        fail_count = 0
+        counts = {"success": 0, "failed": 0}
+        title = "全部處理完成"
+        reason = ""
 
         try:
             for sec in (3, 2, 1):
                 if self.stop_flag:
                     break
-                self.set_banner_async(f"{sec} 秒後開始執行", "滑鼠快速移到螢幕左上角可立即中斷。")
+                self.set_banner_async(f"{sec} 秒後開始執行", "請切回遊戲。滑鼠快速移到螢幕左上角可立即中斷。")
                 time.sleep(1)
 
-            for item in pending:
+            if not self.stop_flag:
+                ensure_settings_page()
+
+            for index, item in enumerate(pending, 1):
                 if self.stop_flag:
+                    title = "已停止"
                     break
                 code = item["code"]
-                self.set_banner_async(f"處理中：{code}", f"已完成 {done_count} / {len(pending)}")
+                self.set_banner_async(f"處理中：{code}", f"第 {index} / {len(pending)} 筆")
 
-                pyperclip.copy(code)
-                pyautogui.click(p1_x, p1_y)
-                time.sleep(0.5)
-
-                pyautogui.click(p2_x, p2_y)
-                time.sleep(0.15)
-                pyautogui.click(p2_x, p2_y)
-                time.sleep(0.15)
-                pyautogui.keyDown("ctrl")
-                time.sleep(0.08)
-                pyautogui.press("a")
-                time.sleep(0.06)
-                pyautogui.keyUp("ctrl")
-                pyautogui.press("backspace")
-                time.sleep(0.08)
-                pyautogui.keyDown("ctrl")
-                time.sleep(0.08)
-                pyautogui.press("v")
-                time.sleep(0.08)
-                pyautogui.keyUp("ctrl")
-                time.sleep(0.2)
-
-                pyautogui.click(p3_x, p3_y)
-                time.sleep(wait_s)
-
-                stamp = datetime.now().strftime("%m-%d %H:%M")
-                if take_shot:
-                    shot_name = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + code + ".png"
-                    pyautogui.screenshot(str(SHOT_DIR / shot_name))
-
-                if use_esc:
-                    pyautogui.press("esc")
-                    time.sleep(0.35)
-
-                item["status"] = "done"
-                item["time"] = stamp
-                item["note"] = "已依序點擊 1->2(貼上)->3"
-                done_count += 1
+                accepted = submit_code(code, *positions, result_timeout)
+                status = "success" if accepted else "failed"
+                counts[status] += 1
+                item["status"] = status
+                item["note"] = STATUS_LABELS[status][0]
+                item["time"] = datetime.now().strftime("%m-%d %H:%M")
                 save_json(HISTORY_PATH, self.items)
                 self.ui.call(self.render_list)
                 self.ui.call(self.refresh_status_text)
 
+                if take_shot:
+                    shot_name = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + code + ".png"
+                    pyautogui.screenshot(str(SHOT_DIR / shot_name))
+                if not accepted:
+                    close_dialog()
+
         except pyautogui.FailSafeException:
-            fail_count += 1
-            self.set_banner_async("已觸發緊急停止", "偵測到滑鼠移至螢幕左上角。")
+            title = "已觸發緊急停止"
+            reason = "偵測到滑鼠移至螢幕左上角。"
+        except UnsafeState as exc:
+            title = "已安全中止"
+            reason = str(exc)
         except Exception as exc:
-            fail_count += 1
-            self.set_banner_async("執行中斷", str(exc))
+            title = "執行中斷"
+            reason = str(exc)
         finally:
             self.running = False
             self.ui.call(lambda: self.run_btn.configure(text="開始", bg=GREEN, fg="#0B1912"))
-            if fail_count == 0:
-                self.set_banner_async(
-                    f"全部處理完成，共 {done_count} 筆",
-                    f"已處理 {done_count}、中斷 {fail_count}。請對照截圖資料夾確認。",
-                )
+            summary = f"成功 {counts['success']} 筆，已使用/無效 {counts['failed']} 筆。"
+            self.set_banner_async(title, f"{summary}{reason}")
 
     def copy_pending(self):
         pending_codes = [it["code"] for it in self.items if it["status"] == "pending"]
@@ -608,7 +602,7 @@ class RedeemHelperApp(tk.Tk):
         self.set_banner("已複製未處理清單", f"共 {len(pending_codes)} 筆放到剪貼簿。")
 
     def export_done(self):
-        done_items = [it for it in self.items if it["status"] == "done"]
+        done_items = [it for it in self.items if it["status"] != "pending"]
         if not done_items:
             self.set_banner("沒有已處理紀錄", "尚未完成任何序號。")
             return
@@ -635,25 +629,13 @@ class RedeemHelperApp(tk.Tk):
         win.transient(self)
         win.grab_set()
 
-        tk.Label(win, text="送出後等待秒數", bg=CARD, fg=TEXT, font=("Microsoft JhengHei UI", 9)).pack(
+        tk.Label(win, text="等待兌換結果上限（秒）", bg=CARD, fg=TEXT, font=("Microsoft JhengHei UI", 9)).pack(
             anchor="w", padx=16, pady=(16, 4)
         )
-        wait_var = tk.StringVar(value=str(self.config_data.get("wait_seconds", 1.6)))
+        wait_var = tk.StringVar(value=str(self.config_data.get("result_timeout", DEFAULT_RESULT_TIMEOUT)))
         tk.Entry(win, textvariable=wait_var, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat").pack(
             fill="x", padx=16, ipady=4
         )
-
-        esc_var = tk.BooleanVar(value=bool(self.config_data.get("dismiss_esc", False)))
-        tk.Checkbutton(
-            win,
-            text="送出後按 Esc 關閉彈窗",
-            variable=esc_var,
-            bg=CARD,
-            fg=TEXT,
-            selectcolor=BG,
-            activebackground=CARD,
-            activeforeground=TEXT,
-        ).pack(anchor="w", padx=16, pady=(12, 4))
 
         shot_var = tk.BooleanVar(value=bool(self.config_data.get("take_screenshot", True)))
         tk.Checkbutton(
@@ -669,11 +651,10 @@ class RedeemHelperApp(tk.Tk):
 
         def save():
             try:
-                self.config_data["wait_seconds"] = max(0.3, float(wait_var.get()))
+                self.config_data["result_timeout"] = max(1.0, float(wait_var.get()))
             except ValueError:
                 messagebox.showerror("格式錯誤", "等待秒數請填數字。", parent=win)
                 return
-            self.config_data["dismiss_esc"] = esc_var.get()
             self.config_data["take_screenshot"] = shot_var.get()
             save_json(CONFIG_PATH, self.config_data)
             win.destroy()
@@ -698,7 +679,7 @@ class RedeemHelperApp(tk.Tk):
 
     def refresh_status_text(self):
         pending = sum(1 for it in self.items if it["status"] == "pending")
-        done = sum(1 for it in self.items if it["status"] == "done")
+        done = sum(1 for it in self.items if it["status"] != "pending")
         self.count_label.configure(text=f"{done} / {len(self.items)}")
         self.summary_label.configure(
             text=f"| 尚有 {pending} 筆待處理" if pending else "| 清單都處理過了"
@@ -746,8 +727,7 @@ class RedeemHelperApp(tk.Tk):
                 anchor="w",
             ).pack(fill="x")
 
-            status_text = "已送出" if item["status"] == "done" else "待處理"
-            status_color = GREEN if item["status"] == "done" else GOLD
+            status_text, status_color = STATUS_LABELS[item["status"]]
             tk.Label(
                 row,
                 text=status_text,
