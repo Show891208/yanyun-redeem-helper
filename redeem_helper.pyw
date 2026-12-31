@@ -9,6 +9,8 @@ from tkinter import messagebox, ttk
 import pyautogui
 import pyperclip
 
+from ui_dispatch import UiDispatcher
+
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.12
 
@@ -67,6 +69,7 @@ class RedeemHelperApp(tk.Tk):
         self.geometry("460x760")
         self.minsize(420, 660)
         self.configure(bg=BG)
+        self.ui = UiDispatcher(self)
 
         self.config_data = load_json(
             CONFIG_PATH,
@@ -444,7 +447,7 @@ class RedeemHelperApp(tk.Tk):
             self.config_data["third_pos"] = [p3.x, p3.y]
 
             save_json(CONFIG_PATH, self.config_data)
-            self.after(0, self.refresh_status_text)
+            self.ui.call(self.refresh_status_text)
             self.set_banner_async(
                 "座標校準完成",
                 f"1:({p1.x},{p1.y}) 2:({p2.x},{p2.y}) 3:({p3.x},{p3.y}) 已儲存。",
@@ -539,8 +542,8 @@ class RedeemHelperApp(tk.Tk):
                 item["note"] = "已依序點擊 1->2(貼上)->3"
                 done_count += 1
                 save_json(HISTORY_PATH, self.items)
-                self.after(0, self.render_list)
-                self.after(0, self.refresh_status_text)
+                self.ui.call(self.render_list)
+                self.ui.call(self.refresh_status_text)
 
         except pyautogui.FailSafeException:
             fail_count += 1
@@ -550,7 +553,7 @@ class RedeemHelperApp(tk.Tk):
             self.set_banner_async("執行中斷", str(exc))
         finally:
             self.running = False
-            self.after(0, lambda: self.run_btn.configure(text="開始", bg=GREEN, fg="#0B1912"))
+            self.ui.call(lambda: self.run_btn.configure(text="開始", bg=GREEN, fg="#0B1912"))
             if fail_count == 0:
                 self.set_banner_async(
                     f"全部處理完成，共 {done_count} 筆",
@@ -652,7 +655,7 @@ class RedeemHelperApp(tk.Tk):
         self.banner_sub.configure(text=sub)
 
     def set_banner_async(self, title, sub):
-        self.after(0, lambda: self.set_banner(title, sub))
+        self.ui.call(lambda: self.set_banner(title, sub))
 
     def refresh_status_text(self):
         pending = sum(1 for it in self.items if it["status"] == "pending")
