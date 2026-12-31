@@ -9,6 +9,7 @@ from tkinter import messagebox, ttk
 import pyautogui
 import pyperclip
 
+from coupon_source import SITE_URL, fetch_codes
 from ui_dispatch import UiDispatcher
 
 pyautogui.FAILSAFE = True
@@ -213,6 +214,21 @@ class RedeemHelperApp(tk.Tk):
             cursor="hand2",
         ).pack(fill="x", pady=(0, 10))
 
+        self.fetch_btn = tk.Button(
+            action_card,
+            text="從網站抓取",
+            command=self.fetch_from_site,
+            bg=CARD_ALT,
+            fg=TEXT,
+            activebackground=BORDER,
+            activeforeground=TEXT,
+            relief="flat",
+            pady=7,
+            font=("Microsoft JhengHei UI", 9, "bold"),
+            cursor="hand2",
+        )
+        self.fetch_btn.pack(fill="x", pady=(0, 10))
+
         manual_row = tk.Frame(action_card, bg=CARD)
         manual_row.pack(fill="x", pady=(0, 10))
         tk.Label(
@@ -410,6 +426,29 @@ class RedeemHelperApp(tk.Tk):
             return
         added = self.add_codes(codes)
         self.set_banner(f"已加入 {added} 筆新序號", f"剪貼簿共辨識到 {len(codes)} 筆。")
+
+    def fetch_from_site(self):
+        self.fetch_btn.configure(state="disabled")
+        self.set_banner("正在抓取網站兌換碼…", SITE_URL)
+
+        def worker():
+            try:
+                codes = fetch_codes()
+            except (OSError, ValueError) as exc:
+                message = str(exc)
+                self.ui.call(lambda: self.finish_fetch(None, message))
+                return
+            self.ui.call(lambda: self.finish_fetch(codes, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def finish_fetch(self, codes, error):
+        self.fetch_btn.configure(state="normal")
+        if error:
+            self.set_banner("網站抓取失敗", error)
+            return
+        added = self.add_codes(codes)
+        self.set_banner(f"網站共 {len(codes)} 筆，新加入 {added} 筆", f"目前清單共 {len(self.items)} 筆。")
 
     def add_manual(self):
         raw = self.manual_entry.get().strip()
